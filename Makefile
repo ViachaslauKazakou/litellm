@@ -24,6 +24,9 @@ litellm-dev-up: ## Запустить отдельный локальный Lite
 litellm-dev-down: ## Остановить LiteLLM, не затрагивая PostgreSQL
 	@bash scripts/litellm-dev.sh down
 
+litellm-dev-restart: ## Остановить LiteLLM, не затрагивая PostgreSQL
+	@bash scripts/litellm-dev.sh restart
+
 litellm-dev-logs: ## Смотреть логи LiteLLM
 	@bash scripts/litellm-dev.sh logs
 
