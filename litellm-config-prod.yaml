@@ -47,28 +47,12 @@ model_list:
       output_cost_per_token: 1.0e-07
       # Контекст 4k: баланс между качеством и потреблением RAM под KV-кэш на CPU
       num_ctx: 4096
-      # keep_alive: -1
+      keep_alive: -1
       # CPU-инференс медленный: даём запас по таймаутам
       timeout: 600
       stream_timeout: 600
     model_info:
       supports_function_calling: true
-
-  - model_name: qwen3.5:4b-q4_K_M
-    litellm_params:
-      model: ollama/qwen3.5:4b-q4_K_M
-      api_base: http://ollama:11434
-      input_cost_per_token: 5.0e-08
-      output_cost_per_token: 1.0e-07
-      # Контекст 4k: баланс между качеством и потреблением RAM под KV-кэш на CPU
-      num_ctx: 4096
-      # keep_alive: -1
-      # CPU-инференс медленный: даём запас по таймаутам
-      timeout: 600
-      stream_timeout: 600
-    model_info:
-      supports_function_calling: true
-
 
   - model_name: whisper-1
     litellm_params:
