@@ -16,6 +16,26 @@ model_list:
       model: openai/gpt-6-luna
       api_key: os.environ/OPENAI_API_KEY
 
+  - model_name: gpt-6.1-Terra
+    litellm_params:
+      model: openai/gpt-6.1-terra
+      api_key: os.environ/OPENAI_API_KEY
+
+  - model_name: gpt-6.2-Sol
+    litellm_params:
+      model: openai/gpt-6.2-sol
+      api_key: os.environ/OPENAI_API_KEY  
+
+  - model_name: gpt-image-2.6-flare
+    litellm_params:
+      model: openai/gpt-image-2.6-flare
+      api_key: os.environ/OPENAI_API_KEY
+
+  - model_name: gpt-image-2
+    litellm_params:
+      model: openai/gpt-image-2
+      api_key: os.environ/OPENAI_API_KEY
+
   - model_name: deepseek-chat
     litellm_params:
       model: deepseek/deepseek-chat
@@ -38,17 +58,37 @@ model_list:
     litellm_params:
       model: ollama/qwen3.5:2b-q4_K_M
       api_base: http://ollama:11434
-      input_cost_per_token: 5.0e-06
-      output_cost_per_token: 1.5e-05
-      # Контекст 8k: баланс между качеством и потреблением RAM под KV-кэш на CPU
+      input_cost_per_token: 5.0e-08
+      output_cost_per_token: 1.0e-07
+      # Контекст 4k: баланс между качеством и потреблением RAM под KV-кэш на CPU
       num_ctx: 4096
-      # keep_alive: -1
+      keep_alive: -1
       # CPU-инференс медленный: даём запас по таймаутам
       timeout: 600
       stream_timeout: 600
     model_info:
       supports_function_calling: true
 
+  - model_name: whisper-1
+    litellm_params:
+      model: whisper-1
+      api_key: os.environ/OPENAI_API_KEY
+    model_info:
+      mode: audio_transcription
+
+  - model_name: tts-1
+    litellm_params:
+      model: openai/tts-1
+      api_key: os.environ/OPENAI_API_KEY
+    model_info:
+      mode: audio_speech
+
+  - model_name: omni-moderation-latest
+    litellm_params:
+      model: openai/omni-moderation-latest
+      api_key: os.environ/OPENAI_API_KEY
+    model_info:
+      mode: moderation
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
