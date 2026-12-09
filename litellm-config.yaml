@@ -1,6 +1,15 @@
 # Use only for local development and testing. For production, use litellm-config-prod.yaml
 model_list:
 
+  - model_name: gpt-image-2.6-flare
+    litellm_params:
+      model: openai/gpt-image-2.6-flare
+      api_key: os.environ/OPENAI_API_KEY
+  
+  - model_name: elite-gpt-image-2
+    litellm_params:
+      model: openai/gpt-image-2
+      api_key: os.environ/OPENAI_API_KEY
 
   - model_name: elite-haiku-5-5
     litellm_params:
@@ -35,9 +44,9 @@ model_list:
         - reasoning_effort
         - thinking
 
-  - model_name: elite-gpt-6.1-Sol
+  - model_name: elite-gpt-6.2-Sol
     litellm_params:
-      model: openai/global.openai.gpt-6.1-sol
+      model: openai/global.openai.gpt-6.2-sol
       api_key: os.environ/ELITELLM_API_KEY
       api_base: https://next.elitea.ai/llm/v1
       additional_drop_params:
