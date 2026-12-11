@@ -58,8 +58,8 @@ model_list:
     litellm_params:
       model: ollama/qwen3.5:2b-q4_K_M
       api_base: http://ollama:11434
-      input_cost_per_token: 5.0e-08
-      output_cost_per_token: 1.0e-07
+      input_cost_per_token: 5.0e-09
+      output_cost_per_token: 1.0e-08
       # Контекст 4k: баланс между качеством и потреблением RAM под KV-кэш на CPU
       num_ctx: 4096
       keep_alive: -1
