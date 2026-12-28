@@ -24,6 +24,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy production config and env
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -43,40 +44,62 @@ jobs:
           install -d -m 700 "${RUNNER_TEMP}/litellm-deploy"
           env_file="${RUNNER_TEMP}/litellm-deploy/.env.litellm.prod"
           ruby scripts/generate_litellm_env.rb \
+            --model-config litellm-config-prod.yaml \
             --output "$env_file" \
             --github-output "$GITHUB_OUTPUT"
           printf 'env_file=%s\n' "$env_file" >> "$GITHUB_OUTPUT"
+
+      - name: Validate production Compose before SSH
+        env:
+          RUNTIME_ENV_FILE: ${{ steps.runtime-config.outputs.env_file }}
+        run: |
+          set -euo pipefail
+          compose_file="${RUNNER_TEMP}/litellm-deploy/docker-compose.litellm-prod.yml"
+          install -m 600 docker-compose.litellm-prod.yml "$compose_file"
+          if ! docker compose --project-name learn-service --file "$compose_file" \
+            --env-file "$RUNTIME_ENV_FILE" config --quiet >/dev/null 2>&1; then
+            echo "::error::Production Compose preflight failed (values withheld)"
+            exit 1
+          fi
 
       - name: Validate deployment secrets
         env:
           VPS_HOST: ${{ steps.runtime-config.outputs.vps_host }}
           VPS_SSH_USER: ${{ steps.runtime-config.outputs.ssh_user }}
           VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
-          [[ -n "$VPS_HOST" ]] || { echo "::error::Missing VPS_HOST secret"; exit 1; }
+          [[ -n "$VPS_HOST" ]] || { echo "::error::Missing VPS_HOST in LITELLM_CONFIG"; exit 1; }
           [[ -n "$VPS_SSH_PRIVATE_KEY" ]] || { echo "::error::Missing VPS_SSH_PRIVATE_KEY secret"; exit 1; }
+          [[ -n "$VPS_SSH_KNOWN_HOSTS" ]] || { echo "::error::Missing VPS_SSH_KNOWN_HOSTS secret"; exit 1; }
           if [[ -n "$VPS_SSH_PORT" ]]; then
             [[ "$VPS_SSH_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "::error::VPS_SSH_PORT must be between 1 and 65535"; exit 1; }
             port_number=$((10#$VPS_SSH_PORT))
             (( port_number >= 1 && port_number <= 65535 )) || { echo "::error::VPS_SSH_PORT must be between 1 and 65535"; exit 1; }
           fi
 
-      - name: Install SSH key
+      - name: Install dedicated SSH key and pinned host keys
         env:
           VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           umask 077
           key_file="${RUNNER_TEMP}/litellm_deploy_key"
           printf '%s\n' "$VPS_SSH_PRIVATE_KEY" > "$key_file"
           printf 'DEPLOY_SSH_KEY_FILE=%s\n' "$key_file" >> "$GITHUB_ENV"
+          known_hosts_file="${RUNNER_TEMP}/litellm_known_hosts"
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$known_hosts_file"
+          ssh-keygen -l -f "$known_hosts_file" >/dev/null
+          printf 'VPS_SSH_KNOWN_HOSTS_FILE=%s\n' "$known_hosts_file" >> "$GITHUB_ENV"
 
       - name: Deploy LiteLLM config
         env:
           VPS_HOST: ${{ steps.runtime-config.outputs.vps_host }}
           VPS_SSH_USER: ${{ steps.runtime-config.outputs.ssh_user }}
           RUNTIME_ENV_FILE: ${{ steps.runtime-config.outputs.env_file }}
+          DEPLOY_ENV_FILE: /dev/null
         run: |
           set -euo pipefail
           bash scripts/deploy_litellm.sh \
@@ -84,9 +107,9 @@ jobs:
             --user "${VPS_SSH_USER:-root}" \
             --port "${VPS_SSH_PORT:-22}" \
             --ssh-key "$DEPLOY_SSH_KEY_FILE" \
-            --remote-dir "${VPS_REMOTE_DIR:-/opt/learn-service}" \
+            --remote-dir "${VPS_REMOTE_DIR:-/opt/litellm}" \
             --env-file "$RUNTIME_ENV_FILE"
 
-      - name: Remove SSH key
+      - name: Remove temporary SSH credentials and runtime env
         if: always()
-        run: rm -f "${RUNNER_TEMP}/litellm_deploy_key" "${RUNNER_TEMP}/litellm-deploy/.env.litellm.prod"
+        run: rm -f "${RUNNER_TEMP}/litellm_deploy_key" "${RUNNER_TEMP}/litellm_known_hosts" "${RUNNER_TEMP}/litellm-deploy/.env.litellm.prod"

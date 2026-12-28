@@ -78,6 +78,7 @@ VPS_LE_EMAIL      ?= admin@learnservice.online
 VPS_ENV_FILE      ?= $(VPS_DIR)/.env.prod
 LITELLM_CONFIG_FILE ?= LITELLM_CONFIG.yml
 LITELLM_ENV_FILE  ?= $(VPS_DIR)/.env.litellm.prod
+LITELLM_REMOTE_DIR ?= /opt/litellm
 
 # Внутренний хелпер: проверить что VPS_HOST задан
 _vps-require-host:
@@ -108,7 +109,7 @@ vps-deploy: ## 🚀 VPS: сгенерировать LiteLLM env и обнови�
 			--user "$$user" \
 			--port "$(VPS_PORT)" \
 			$(if $(wildcard $(VPS_SSH_KEY)),--ssh-key "$(VPS_SSH_KEY)") \
-			--remote-dir "$(VPS_REMOTE_DIR)" \
+			--remote-dir "$(LITELLM_REMOTE_DIR)" \
 			--env-file "$(LITELLM_ENV_FILE)"
 
 vps-ssh: _vps-require-host ## 🔑 VPS: открыть SSH сессию к серверу
@@ -128,8 +129,8 @@ vps-logs-worker: _vps-require-host ## 📜 VPS: логи worker
 
 vps-logs-litellm: _vps-require-host ## 📜 VPS: логи litellm
 	$(_VPS_SSH) "sudo docker compose \
-	  -f $(VPS_REMOTE_DIR)/docker-compose.litellm-prod.yml \
-	  --env-file $(VPS_REMOTE_DIR)/.env.litellm.prod \
+	  -f $(LITELLM_REMOTE_DIR)/docker-compose.litellm-prod.yml \
+	  --env-file $(LITELLM_REMOTE_DIR)/.env.litellm.prod \
 	  --project-name learn-service logs -f litellm"
 
 vps-ps: _vps-require-host ## 📋 VPS: состояние всех контейнеров на сервере

@@ -60,26 +60,39 @@ Dev и production Compose закреплены на `v1.108.33` LTS. В ката
    того же YAML.
 2. Передаёт на сервер production-конфиг, LiteLLM Compose-файл и env-файл;
    сохраняет предыдущие файлы и атомарно устанавливает новые.
-3. Проверяет Compose-конфигурацию и выполняет
-   `docker compose up -d --force-recreate litellm`.
+3. GitHub preflight проверяет все активные `os.environ/...` ссылки, Compose без вывода секретов и SSH pin; затем выполняется
+   `docker compose up -d --no-deps --force-recreate litellm`.
 4. Ждёт, пока healthcheck контейнера LiteLLM не перейдёт в состояние `healthy`.
 5. Если обновление завершается ошибкой, восстанавливает предыдущие конфиг,
    Compose и env-файл, затем пересоздаёт LiteLLM с прежней конфигурацией.
 
 Workflow не передаёт LearnService `.env.prod` и не перезаписывает его. Отдельный
 сгенерированный файл хранится на VPS как
-`/opt/learn-service/.env.litellm.prod` с правами `0600`.
+`/opt/litellm/.env.litellm.prod` с правами `0600`.
 
 Для деплоя необходимы на сервере:
 
 - Docker и Docker Compose;
-- каталог LearnService, обычно `/opt/learn-service`;
+- отдельный каталог `/opt/litellm` с правами `0700` для root/deploy-пользователя;
 - запущенный LearnService PostgreSQL (`learn_postgres_prod`) в общей сети
   `learn_service_prod_network`;
 - SSH-доступ и возможность выполнять `sudo docker compose` без запроса пароля.
 
 > Этот LiteLLM-деплой не устанавливает Docker и не создаёт первичную
 > инфраструктуру. Подготовьте production LearnService отдельно.
+
+Каталог LiteLLM специально находится вне `/opt/learn-service`: релиз основного
+сервиса очищает это дерево. При миграции существующего прокси сначала скопируйте
+три работающих файла (`litellm-config-prod.yaml`, `docker-compose.litellm-prod.yml`,
+`.env.litellm.prod`) в `/opt/litellm`, заменив в копии Compose только bind на
+`./litellm-config-prod.yaml:/app/config.yaml:ro`. Проверьте копию через
+`docker compose --project-name learn-service --file /opt/litellm/docker-compose.litellm-prod.yml --env-file /opt/litellm/.env.litellm.prod config --quiet`
+без запуска контейнера. Не удаляйте старые файлы в ходе подготовки. При наличии
+действующего контейнера deploy script требует полного набора для отката.
+Существующие PostgreSQL, БД `litellm`, сетевые имена, проект `learn-service` и
+контейнер `learn_litellm_prod` не меняются; deps не перезапускаются. Для нового
+хоста сначала отдельно подготовьте каталог и БД, включая `litellm-db-init`.
+
 
 ## Какие env-файлы за что отвечают
 
@@ -89,11 +102,11 @@ Workflow не передаёт LearnService `.env.prod` и не перезапи
 | Файл | Где находится | Для чего нужен | Секреты |
 | --- | --- | --- | --- |
 | `.env.litellm.dev` | Локально, корень этого репозитория | Настройки LiteLLM для разработки: подключение к локальной/общей PostgreSQL, локальные master/salt keys и параметры сети. Создаётся автоматически при первом `make litellm-dev-up`. | Не коммитить; уже исключён из Git. |
-| `LITELLM_CONFIG.yml` | Локально, корень репозитория | Полный YAML с VPS-параметрами и env-секретами; источник для локальной генерации и содержимое GitHub Secret `LITELLM_CONFIG`. | Игнорируется Git. Не коммитить и ротировать, если значения раскрыты. |
-| `LITELLM_CONFIG` | GitHub → Secrets and variables → Actions | Полное содержимое локального `LITELLM_CONFIG.yml`; workflow извлекает `VPS_HOST`/`SSH_USER` и разрешённые runtime-ключи LiteLLM. | GitHub Secret. Остальные app/SMTP/Google значения не передаются LiteLLM-контейнеру. |
+| `LITELLM_CONFIG.yml` | Локально, корень репозитория | YAML с VPS-параметрами и LiteLLM env; источник для локальной генерации и ограниченного GitHub Secret `LITELLM_CONFIG`. | Игнорируется Git. Не коммитить и ротировать, если значения раскрыты. |
+| `LITELLM_CONFIG` | GitHub → Secrets and variables → Actions | Только нужные значения LiteLLM из `LITELLM_CONFIG.yml`; workflow извлекает `VPS_HOST`/`SSH_USER` и разрешённые runtime-ключи LiteLLM. | GitHub Secret. Остальные app/SMTP/Google значения не передаются LiteLLM-контейнеру. |
 | `vps_conf/deploy.env` | Локально, в этом репозитории | SSH-ключ/порт/remote-dir для локального `make deploy-prod`; VPS host/user можно взять из этого файла для ручного запуска. | Игнорируется Git; приватный ключ храните отдельно в `~/.ssh`. |
 | `vps_conf/.env.litellm.prod` | Локально, генерируется из `LITELLM_CONFIG.yml` | Временный runtime-файл для локального SSH-деплоя; содержит только LiteLLM/provider/Postgres переменные. | Игнорируется Git, права `0600`. |
-| `/opt/learn-service/.env.litellm.prod` | На VPS | Runtime env LiteLLM, доставленный workflow; Compose загружает его только сервисам LiteLLM/bootstrap. | Права `0600`; обновляется при успешном деплое с GitHub Secret. |
+| `/opt/litellm/.env.litellm.prod` | На VPS | Runtime env LiteLLM, доставленный workflow; Compose загружает его только сервисам LiteLLM/bootstrap. | Права `0600`; обновляется при успешном деплое с GitHub Secret. |
 | `/opt/learn-service/.env.prod` | На VPS, LearnService | Env основного приложения; LiteLLM deploy его не читает и не изменяет. | Остаётся под управлением LearnService. |
 
 Генератор строит `LITELLM_DATABASE_URL` из `POSTGRES_USER`/`POSTGRES_PASSWORD`
@@ -150,7 +163,7 @@ ssh root@<VPS_HOST> \
 ```
 
 Production env для LiteLLM создаётся из GitHub Secret `LITELLM_CONFIG` при каждом
-деплое; вручную создавать `/opt/learn-service/.env.litellm.prod` не нужно.
+деплое; вручную создавать `/opt/litellm/.env.litellm.prod` не нужно.
 
 ## Вариант 1 — деплой через GitHub Actions
 
@@ -164,18 +177,21 @@ Production env для LiteLLM создаётся из GitHub Secret `LITELLM_CON
 
 | Secret | Обязателен | Что положить |
 | --- | --- | --- |
-| `LITELLM_CONFIG` | Да | Полное содержимое локального `LITELLM_CONFIG.yml` (YAML со значениями). Из него workflow читает `VPS_HOST`/`SSH_USER` и генерирует LiteLLM env. |
+| `LITELLM_CONFIG` | Да | Только нужные значения LiteLLM из `LITELLM_CONFIG.yml` (YAML со значениями). Из него workflow читает `VPS_HOST`/`SSH_USER` и генерирует LiteLLM env. |
 | `VPS_SSH_PRIVATE_KEY` | Да | Полный текст приватного SSH-ключа, включая строки `BEGIN OPENSSH PRIVATE KEY` и `END OPENSSH PRIVATE KEY`. Добавляйте файл без суффикса `.pub`. |
+| `VPS_SSH_KNOWN_HOSTS` | Да | Проверенные записи SSH host key для VPS; не результат непроверенного ssh-keyscan. |
 | `VPS_SSH_PORT` | Нет | SSH-порт; если не задан, используется `22`. |
-| `VPS_REMOTE_DIR` | Нет | Корень LearnService на сервере; если не задан, используется `/opt/learn-service`. |
+| `VPS_REMOTE_DIR` | Нет | Отдельный каталог LiteLLM; если не задан, используется `/opt/litellm`. |
 
-Для добавления приватного ключа можно вывести его локально и скопировать целиком:
+Используйте только отдельный deploy-ключ и проверенные host keys. Передайте
+файлы прямо в GitHub, не выводя приватный ключ на экран:
 
 ```sh
-cat ~/.ssh/litellm_deploy_key
+gh secret set VPS_SSH_PRIVATE_KEY < ~/.ssh/litellm_deploy_key
+gh secret set VPS_SSH_KNOWN_HOSTS < ~/.ssh/litellm_known_hosts
 ```
 
-Содержимое `LITELLM_CONFIG.yml` храните именно в GitHub Secret `LITELLM_CONFIG`, а
+Ограниченный LiteLLM YAML храните именно в GitHub Secret `LITELLM_CONFIG`, а
 не в переменных workflow или git. `VPS_HOST` и `SSH_USER` читаются из него;
 `VPS_SSH_PRIVATE_KEY` остаётся отдельным секретом. Workflow формирует env-файл
 только из `LITELLM_MASTER_KEY`, provider keys, `POSTGRES_USER`/`POSTGRES_PASSWORD`
@@ -201,8 +217,8 @@ LiteLLM VPS Telegram Notifications → Run workflow**.
 
 Workflow называется **Deploy LiteLLM to VPS**.
 
-- **Ручной деплой:** откройте **Actions → Deploy LiteLLM to VPS → Run workflow**.
-  Выберите ветку и запустите workflow. `workflow_dispatch` доступен, когда файл
+- **Ручной деплой:** откройте **Actions → Deploy LiteLLM to VPS → Run workflow** (только ветка `main`).
+  Выберите только `main` и запустите workflow. `workflow_dispatch` доступен, когда файл
   workflow уже находится в default branch репозитория.
 - **Автодеплой:** push в `main` запускает workflow, если изменён
   `litellm-config-prod.yaml`, `docker-compose.litellm-prod.yml`, deploy-скрипт,
@@ -257,7 +273,7 @@ chmod 600 vps_conf/.env.litellm.prod
 
 Генератор не печатает секреты и включает только нужные LiteLLM/provider/Postgres
 переменные. Env-файл игнорируется Git; deploy script загружает его на VPS как
-`/opt/learn-service/.env.litellm.prod`.
+`/opt/litellm/.env.litellm.prod`.
 
 Секретные файлы исключены из Git. Проверьте это перед деплоем:
 
@@ -278,7 +294,7 @@ make vps-deploy
 Команда читает `VPS_HOST` и `SSH_USER` из игнорируемого `LITELLM_CONFIG.yml`,
 генерирует отдельный env-файл с правами `0600`, затем загружает файлы на VPS,
 пересоздаёт только `litellm` и проверяет healthcheck. Для SSH-порта, ключа и
-каталога можно переопределить `VPS_PORT`, `VPS_SSH_KEY` и `VPS_REMOTE_DIR`.
+каталога можно переопределить `VPS_PORT`, `VPS_SSH_KEY` и `LITELLM_REMOTE_DIR`.
 
 Если env-файл уже подготовлен вручную, можно использовать низкоуровневую команду
 `make deploy-prod`; она не генерирует env автоматически.
@@ -300,7 +316,7 @@ bash scripts/deploy_litellm.sh \
   --user root \
   --port 22 \
   --ssh-key ~/.ssh/litellm_deploy_key \
-  --remote-dir /opt/learn-service
+  --remote-dir /opt/litellm
 ```
 
 Приоритет настроек: параметры скрипта → экспортированные переменные окружения →
@@ -390,7 +406,7 @@ ssh root@<VPS_HOST> \
 
 ```sh
 ssh root@<VPS_HOST> \
-  'cd /opt/learn-service && sudo docker compose \
+  'cd /opt/litellm && sudo docker compose \
     --project-name learn-service \
     --file docker-compose.litellm-prod.yml \
     --env-file .env.litellm.prod ps litellm'
@@ -399,10 +415,10 @@ ssh root@<VPS_HOST> \
 Если healthcheck не прошёл, проверьте:
 
 1. Все ли необходимые ключи присутствуют в GitHub Secret `LITELLM_CONFIG` и
-   установлены ли права `0600` на `/opt/learn-service/.env.litellm.prod`.
+   установлены ли права `0600` на `/opt/litellm/.env.litellm.prod`.
 2. Есть ли у LiteLLM доступ к PostgreSQL и к нужной Docker-сети.
 3. Логи контейнера (`docker logs`) и результат Actions/job.
-4. Не был ли недавно обновлён LiteLLM-конфиг параллельным деплоем LearnService.
+4. Используется ли независимый каталог `/opt/litellm` вместо очищаемого при релизе дерева LearnService.
 
 Deploy-скрипт ожидает healthcheck `healthy` и может ждать до 10 минут. Он не
 проверяет доступность каждого внешнего AI-провайдера отдельным тестовым запросом.

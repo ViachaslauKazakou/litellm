@@ -47,7 +47,7 @@ services:
     networks:
       - prod_network
     volumes:
-      - /opt/learn-service/litellm-config-prod.yaml:/app/config.yaml:ro
+      - ./litellm-config-prod.yaml:/app/config.yaml:ro
     expose:
       - "4000"
     healthcheck:

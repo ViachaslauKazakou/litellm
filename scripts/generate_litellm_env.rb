@@ -24,6 +24,7 @@ RUNTIME_KEYS = %w[
   ANTHROPIC_API_KEY
   DEEPSEEK_API_KEY
   DASHSCOPE_API_KEY
+  GEMINI_API_KEY
   POSTGRES_USER
   POSTGRES_PASSWORD
   UI_USERNAME
@@ -31,10 +32,11 @@ RUNTIME_KEYS = %w[
   STORE_MODEL_IN_DB
 ].freeze
 
-options = { ssh_user: "root" }
+options = { ssh_user: "root", model_config: File.expand_path("../litellm-config-prod.yaml", __dir__) }
 OptionParser.new do |parser|
   parser.banner = "Usage: ruby scripts/generate_litellm_env.rb --output PATH [--input YAML] [--github-output PATH]"
   parser.on("--input PATH", "Read YAML from a local file instead of LITELLM_CONFIG") { |value| options[:input] = value }
+  parser.on("--model-config PATH", "Validate active os.environ references in the model configuration") { |value| options[:model_config] = value }
   parser.on("--output PATH", "Write the generated env file (mode 0600)") { |value| options[:output] = value }
   parser.on("--github-output PATH", "Write non-secret VPS_HOST/SSH_USER step outputs") { |value| options[:github_output] = value }
 end.parse!
@@ -83,6 +85,23 @@ begin
   url_escape = ->(value) { URI::DEFAULT_PARSER.escape(value.to_s, /[^A-Za-z0-9._~-]/) }
   env["LITELLM_DATABASE_URL"] =
     "postgresql://#{url_escape.call(env.fetch('POSTGRES_USER'))}:#{url_escape.call(env.fetch('POSTGRES_PASSWORD'))}@postgres:5432/litellm"
+
+  # Validate every active environment reference in the actual production model
+  # config before writing anything. This also catches future provider additions.
+  model_config = YAML.safe_load(File.read(options[:model_config]), permitted_classes: [], permitted_symbols: [], aliases: false)
+  refs = []
+  visit = lambda do |value|
+    case value
+    when Hash then value.each_value { |item| visit.call(item) }
+    when Array then value.each { |item| visit.call(item) }
+    when String
+      match = value.match(/\Aos\.environ\/([A-Za-z_][A-Za-z0-9_]*)\z/)
+      refs << match[1] if match
+    end
+  end
+  visit.call(model_config)
+  missing_refs = refs.uniq.reject { |key| env.key?(key) }
+  raise "missing required keys: #{missing_refs.sort.join(', ')}" unless missing_refs.empty?
 
   File.open(options[:output], File::WRONLY | File::CREAT | File::TRUNC, 0o600) do |file|
     # Compose treats single-quoted env-file values literally, including '$'.

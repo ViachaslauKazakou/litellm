@@ -93,6 +93,32 @@ if ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" \
 fi
 printf 'PASS: ambiguous YAML secrets are rejected instead of modified.\n'
 
+# Active model refs must be available to the allowlisted runtime env, not just
+# present somewhere in the full app configuration. Future Gemini is optional.
+cat > "$TMP_DIR/model-env-ref.yaml" <<'CONFIG'
+model_list:
+  - model_name: future-model
+    litellm_params:
+      model: gemini/future-model
+      api_key: os.environ/GEMINI_API_KEY
+CONFIG
+if ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" \
+  --input "$TMP_DIR/litellm-config.yml" \
+  --model-config "$TMP_DIR/model-env-ref.yaml" \
+  --output "$TMP_DIR/missing-provider.env" >/dev/null 2>&1; then
+  printf 'FAIL: missing active provider key was accepted.\n' >&2
+  exit 1
+fi
+[[ ! -e "$TMP_DIR/missing-provider.env" ]] || { printf 'FAIL: incomplete runtime env was written.\n' >&2; exit 1; }
+cp "$TMP_DIR/litellm-config.yml" "$TMP_DIR/optional-provider.yml"
+printf 'GEMINI_API_KEY: gemini-test\n' >> "$TMP_DIR/optional-provider.yml"
+ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" \
+  --input "$TMP_DIR/optional-provider.yml" \
+  --model-config "$TMP_DIR/model-env-ref.yaml" \
+  --output "$TMP_DIR/optional-provider.env" >/dev/null
+grep -Fq "GEMINI_API_KEY='gemini-test'" "$TMP_DIR/optional-provider.env"
+printf 'PASS: active provider refs validated before env output; optional Gemini supported.\n'
+
 cat > "$TMP_DIR/compose.yml" <<'COMPOSE'
 services:
   test:
@@ -154,6 +180,34 @@ if [[ -s "$MOCK_SSH_LOG" || -s "$MOCK_SCP_LOG" ]]; then
 fi
 printf 'PASS: malformed LiteLLM YAML is rejected before SSH/SCP.\n'
 
+# Disallow the application source directory that LearnService releases clean.
+if bash "$ROOT_DIR/scripts/deploy_litellm.sh" \
+  --host mock.invalid --user deploy --port 22 \
+  --ssh-key "$TMP_DIR/deploy-key" --remote-dir /opt/learn-service \
+  --env-file "$RUNTIME_ENV_FILE" >/dev/null 2>&1; then
+  printf 'FAIL: deploy accepted the shared LearnService source directory.\n' >&2
+  exit 1
+fi
+if [[ -s "$MOCK_SSH_LOG" || -s "$MOCK_SCP_LOG" ]]; then
+  printf 'FAIL: unsafe remote directory reached SSH/SCP.\n' >&2
+  exit 1
+fi
+printf 'PASS: unsafe shared remote directory rejected before SSH/SCP.\n'
+
+# CI passes a file containing already trusted host keys. The mocked commands
+# verify that both SSH and SCP honor that pin and never TOFU.
+export VPS_SSH_KNOWN_HOSTS_FILE="$TMP_DIR/known_hosts"
+if bash "$ROOT_DIR/scripts/deploy_litellm.sh" \
+  --host mock.invalid --user deploy --port 22 \
+  --ssh-key "$TMP_DIR/deploy-key" --remote-dir /opt/litellm \
+  --env-file "$RUNTIME_ENV_FILE" >/dev/null 2>&1; then
+  printf 'FAIL: missing host pin was accepted.\n' >&2
+  exit 1
+fi
+[[ ! -s "$MOCK_SSH_LOG" && ! -s "$MOCK_SCP_LOG" ]] || { printf 'FAIL: missing pin reached SSH/SCP.\n' >&2; exit 1; }
+printf 'mock.invalid ssh-ed25519 fixture-only\n' > "$VPS_SSH_KNOWN_HOSTS_FILE"
+printf 'PASS: missing host pin rejected before SSH/SCP.\n'
+
 : > "$MOCK_SSH_LOG"
 : > "$MOCK_SSH_SCRIPT"
 : > "$MOCK_SCP_LOG"
@@ -162,7 +216,7 @@ bash "$ROOT_DIR/scripts/deploy_litellm.sh" \
   --user deploy \
   --port 22 \
   --ssh-key "$TMP_DIR/deploy-key" \
-  --remote-dir /opt/learn-service \
+  --remote-dir /opt/litellm \
   --env-file "$RUNTIME_ENV_FILE" >/dev/null
 
 if [[ "$(wc -l < "$MOCK_SCP_LOG" | tr -d ' ')" != 3 ]] \
@@ -172,8 +226,8 @@ if [[ "$(wc -l < "$MOCK_SCP_LOG" | tr -d ' ')" != 3 ]] \
   printf 'FAIL: deploy did not upload config, Compose, and generated runtime env.\n' >&2
   exit 1
 fi
-if ! grep -Fq 'compose config >/dev/null' "$MOCK_SSH_SCRIPT" \
-  || ! grep -Fq 'compose up -d --force-recreate litellm' "$MOCK_SSH_SCRIPT" \
+if ! grep -Fq 'compose config --quiet' "$MOCK_SSH_SCRIPT" \
+  || ! grep -Fq 'compose up -d --no-deps --force-recreate litellm' "$MOCK_SSH_SCRIPT" \
   || ! grep -Fq 'restoring previous LiteLLM files' "$MOCK_SSH_SCRIPT" \
   || ! grep -Fq '.env.litellm.prod' "$MOCK_SSH_SCRIPT" \
   || ! grep -Fq 'install -m 0600' "$MOCK_SSH_SCRIPT" \
@@ -183,6 +237,15 @@ if ! grep -Fq 'compose config >/dev/null' "$MOCK_SSH_SCRIPT" \
   exit 1
 fi
 bash -n "$MOCK_SSH_SCRIPT"
+if ! grep -Fq 'StrictHostKeyChecking=yes' "$MOCK_SSH_LOG" \
+  || ! grep -Fq 'StrictHostKeyChecking=yes' "$MOCK_SCP_LOG" \
+  || ! grep -Fq "UserKnownHostsFile=$VPS_SSH_KNOWN_HOSTS_FILE" "$MOCK_SSH_LOG" \
+  || ! grep -Fq "UserKnownHostsFile=$VPS_SSH_KNOWN_HOSTS_FILE" "$MOCK_SCP_LOG" \
+  || ! grep -Fq 'existing LiteLLM requires a complete rollback bundle' "$MOCK_SSH_SCRIPT"; then
+  printf 'FAIL: host pin / rollback precondition lost.\n' >&2
+  exit 1
+fi
+printf 'PASS: pinned SSH/SCP and existing-container rollback precondition.\n'
 printf 'PASS: deploy uploads config+Compose+env and scopes update to LiteLLM.\n'
 
 : > "$MOCK_SSH_LOG"
@@ -193,7 +256,7 @@ make -C "$ROOT_DIR" vps-deploy \
   LITELLM_ENV_FILE="$TMP_DIR/.env.litellm.prod" \
   VPS_SSH_KEY="$TMP_DIR/deploy-key" \
   VPS_PORT=2222 \
-  VPS_REMOTE_DIR=/opt/learn-service >/dev/null
+  LITELLM_REMOTE_DIR=/opt/litellm >/dev/null
 
 if [[ "$(wc -l < "$MOCK_SCP_LOG" | tr -d ' ')" != 3 ]] \
   || ! grep -Fq 'deploy@deploy.example' "$MOCK_SSH_LOG" \

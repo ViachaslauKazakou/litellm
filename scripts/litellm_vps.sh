@@ -54,7 +54,7 @@ VPS_HOST="${VPS_HOST:-}"
 VPS_USER="${VPS_USER:-root}"
 VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
 VPS_SSH_KEY="${VPS_SSH_KEY:-}"
-VPS_REMOTE_DIR="${VPS_REMOTE_DIR:-/opt/learn-service}"
+VPS_REMOTE_DIR="${VPS_REMOTE_DIR:-/opt/litellm}"
 
 if [[ -z "$VPS_HOST" ]]; then
   printf '[error] VPS_HOST is required; set it in %s or pass VPS_HOST=... to make.\n' "$DEPLOY_ENV_FILE" >&2
