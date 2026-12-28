@@ -69,7 +69,7 @@ model_list:
       model: ollama/qwen3.5:2b-q4_K_M
       api_base: http://ollama:11434
       input_cost_per_token: 3.0e-08
-      output_cost_per_token: 1.3e-07
+      output_cost_per_token: 1.3e-08
       # Контекст 8k: баланс между качеством и потреблением RAM под KV-кэш на CPU
       num_ctx: 4096
       # keep_alive: -1
@@ -79,6 +79,48 @@ model_list:
     model_info:
       supports_function_calling: true
 
+  - model_name: nemotron-3-nano:4b
+    litellm_params:
+      # Native Ollama chat preserves real tool calls instead of forcing JSON mode.
+      model: ollama_chat/nemotron-3-nano:4b
+      api_base: http://ollama:11434
+      input_cost_per_token: 3.0e-08
+      output_cost_per_token: 1.3e-08
+      # 8k leaves room for forum context, tool schemas and the response.
+      num_ctx: 8192
+      timeout: 600
+      stream_timeout: 600
+    model_info:
+      supports_function_calling: true
+
+  - model_name: magicoder:7b
+    litellm_params:
+      model: ollama/magicoder:7b
+      api_base: http://ollama:11434
+      input_cost_per_token: 3.0e-08
+      output_cost_per_token: 1.3e-08
+      num_ctx: 4096
+      timeout: 600
+      stream_timeout: 600
+    model_info:
+      supports_function_calling: true
+
+  # Native GPT-Live voice: /v1/live/sessions, separate from ordinary STT/TTS.
+  - model_name: gpt-live-1.2
+    litellm_params:
+      model: openai/gpt-live-1.2
+      api_key: os.environ/OPENAI_API_KEY
+      # $0.05/min audio according to OpenAI model page (2026-12-22).
+      input_cost_per_second: 0.0008333333333333334
+
+  # Optional Google Gemini Live: enable only after GEMINI_API_KEY is configured
+  # and verify the actual /v1/realtime protocol.
+  # - model_name: gemini-live-1
+  #   litellm_params:
+  #     model: gemini/gemini-live-1
+  #     api_key: os.environ/GEMINI_API_KEY
+  #   model_info:
+  #     mode: realtime
 
   - model_name: whisper-1
     litellm_params:
