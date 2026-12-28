@@ -23,7 +23,10 @@
 весь YAML (в нём также могут быть app/SMTP/Google секреты). Он percent-encode-ит
 DB credentials и формирует URL к отдельной БД `litellm` внутри того же PostgreSQL
 контейнера `learn_postgres_prod`. Runtime env хранится на VPS в
-`/opt/learn-service/.env.litellm.prod` с правами `0600`.
+`/opt/litellm/.env.litellm.prod` с правами `0600`, каталог root `0700`.
+Каталог вынесен из очищаемого дерева `/opt/learn-service`. Перед первым переходом
+существующего прокси подготовьте полную копию прежних Compose/config/env без
+перезапуска контейнера; relative bind и Compose preflight описаны в README.
 
 ## Что произойдёт при деплое
 
@@ -33,9 +36,10 @@ DB credentials и формирует URL к отдельной БД `litellm` в
    и `.env.litellm.prod`.
 3. Скрипт резервирует активные файлы и атомарно устанавливает новые; env получает
    права `0600`.
-4. Compose проверяется; `litellm-db-init` дожидается существующего PostgreSQL и
-   создаёт только отдельную БД `litellm`, если её ещё нет.
-5. Выполняется `docker compose up -d --force-recreate litellm`; остальные сервисы
+4. Compose и все active model env refs проверяются до SSH. База `litellm`
+   должна уже существовать: первичную настройку `litellm-db-init` выполняйте
+   отдельно. Текущий deployment не запускает этот bootstrap повторно.
+5. Выполняется `docker compose up -d --no-deps --force-recreate litellm`; остальные сервисы
    LearnService при этом не управляются и не перезапускаются.
 6. Скрипт ждёт статуса Docker healthcheck `healthy`. При ошибке восстанавливает
    предыдущие конфиг, Compose и env-файл и пересоздаёт LiteLLM с ними.
@@ -63,17 +67,17 @@ repository secret** и добавьте:
 
 | Secret | Обязательный | Значение |
 | --- | --- | --- |
-| `LITELLM_CONFIG` | Да | Полное содержимое локального `LITELLM_CONFIG.yml` в YAML-формате; `VPS_HOST` и `SSH_USER` тоже берутся из него |
+| `LITELLM_CONFIG` | Да | Только нужные значения LiteLLM из `LITELLM_CONFIG.yml` в YAML-формате; `VPS_HOST` и `SSH_USER` тоже берутся из него |
 | `VPS_SSH_PRIVATE_KEY` | Да | Полное содержимое приватного ключа, включая `BEGIN/END OPENSSH PRIVATE KEY` |
+| `VPS_SSH_KNOWN_HOSTS` | Да | Проверенные записи SSH host key для VPS; не результат непроверенного ssh-keyscan. |
 | `VPS_SSH_PORT` | Нет | SSH-порт; по умолчанию `22` |
-| `VPS_REMOTE_DIR` | Нет | Каталог LearnService на VPS; по умолчанию `/opt/learn-service` |
+| `VPS_REMOTE_DIR` | Нет | Отдельный каталог LiteLLM на VPS; по умолчанию `/opt/litellm` |
 
-`LITELLM_CONFIG.yml` — источник runtime-секретов. Скопируйте его целиком в
+`LITELLM_CONFIG.yml` — источник runtime-секретов. Передайте только нужные LiteLLM ключи в
 GitHub Secret `LITELLM_CONFIG`; не кладите YAML в обычные Actions variables.
 Workflow строит временный env-файл только с необходимыми LiteLLM/provider/Postgres
-ключами, загружает его как `/opt/learn-service/.env.litellm.prod` с правами `0600`
-и удаляет локальную временную копию после job. Остальные app/SMTP/Google значения
-из YAML не передаются контейнеру. `VPS_SSH_PRIVATE_KEY` добавляется отдельным
+ключами, загружает его как `/opt/litellm/.env.litellm.prod` с правами `0600`
+и удаляет локальную временную копию после job. Остальные app/SMTP/Google значения не кладите в этот секрет; генератор также не передаёт их контейнеру. `VPS_SSH_PRIVATE_KEY` добавляется отдельным
 GitHub Secret; `VPS_HOST` и `SSH_USER` из дополнительных secrets не требуются.
 
 Для Telegram-уведомлений (необязательно) добавьте `TELEGRAM_BOT_TOKEN` и
@@ -85,7 +89,7 @@ GitHub Secret; `VPS_HOST` и `SSH_USER` из дополнительных secret
 
 - Автоматически: push в `main`, меняющий `litellm-config-prod.yaml`,
   `docker-compose.litellm-prod.yml`, deploy-скрипт или связанные deployment-файлы.
-- Вручную: **Actions → Deploy LiteLLM to VPS → Run workflow**.
+- Вручную: **Actions → Deploy LiteLLM to VPS → Run workflow** (только ветка `main`).
 
 Результат проверяется healthcheck контейнера `litellm`. Уведомление в Telegram
 отправляется отдельным workflow после завершения деплоя.
@@ -147,6 +151,6 @@ ssh root@<VPS_HOST> \
 ```
 
 Healthcheck Compose проверяет `/health/liveness` внутри контейнера. Если сервис
-остался `unhealthy`, проверьте наличие `/opt/learn-service/.env.litellm.prod`,
+остался `unhealthy`, проверьте наличие `/opt/litellm/.env.litellm.prod`,
 право PostgreSQL-пользователя на создание БД и подключение `learn_postgres_prod`
 к `learn_service_prod_network`.

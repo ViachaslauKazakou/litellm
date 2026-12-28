@@ -10,7 +10,7 @@
 #   --user <user>          SSH user (default: root)
 #   --port <port>          SSH port (default: 22)
 #   --ssh-key <path>       SSH identity file (optional)
-#   --remote-dir <path>    LearnService dir (default: /opt/learn-service)
+#   --remote-dir <path>    Independent LiteLLM dir (default: /opt/litellm)
 #   --config <path>        LiteLLM production config (default: repo config)
 #   --env-file <path>      Generated LiteLLM env (default: vps_conf/.env.litellm.prod)
 #   -h, --help             Show this help
@@ -47,7 +47,7 @@ VPS_HOST="${VPS_HOST:-}"
 VPS_USER="${VPS_USER:-root}"
 VPS_SSH_PORT="${VPS_SSH_PORT:-22}"
 VPS_SSH_KEY="${VPS_SSH_KEY:-}"
-VPS_REMOTE_DIR="${VPS_REMOTE_DIR:-/opt/learn-service}"
+VPS_REMOTE_DIR="${VPS_REMOTE_DIR:-/opt/litellm}"
 CONFIG_FILE="$ROOT_DIR/litellm-config-prod.yaml"
 COMPOSE_SOURCE="$ROOT_DIR/docker-compose.litellm-prod.yml"
 LITELLM_ENV_FILE="${LITELLM_ENV_FILE:-$ROOT_DIR/vps_conf/.env.litellm.prod}"
@@ -112,7 +112,7 @@ if (( SSH_PORT_NUMBER < 1 || SSH_PORT_NUMBER > 65535 )); then
   printf '[error] SSH port must be between 1 and 65535.\n' >&2
   exit 1
 fi
-if [[ ! "$VPS_REMOTE_DIR" =~ ^/[A-Za-z0-9._/-]+$ || "$VPS_REMOTE_DIR" == *'..'* ]]; then
+if [[ ! "$VPS_REMOTE_DIR" =~ ^/[A-Za-z0-9._/-]+$ || "$VPS_REMOTE_DIR" == *'..'* || "$VPS_REMOTE_DIR" == /opt/learn-service || "$VPS_REMOTE_DIR" == /opt/learn-service/* ]]; then
   printf '[error] unsafe remote directory: %s\n' "$VPS_REMOTE_DIR" >&2
   exit 1
 fi
@@ -133,8 +133,16 @@ if [[ -n "$VPS_SSH_KEY" && ! -r "$VPS_SSH_KEY" ]]; then
   exit 1
 fi
 
-SSH_OPTS=(-p "$VPS_SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=30)
-SCP_OPTS=(-P "$VPS_SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30)
+SSH_OPTS=(-p "$VPS_SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=30)
+SCP_OPTS=(-P "$VPS_SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30)
+if [[ -n "${VPS_SSH_KNOWN_HOSTS_FILE:-}" ]]; then
+  if [[ ! -s "$VPS_SSH_KNOWN_HOSTS_FILE" ]]; then
+    printf '[error] pinned SSH known_hosts file is missing or empty.\n' >&2
+    exit 1
+  fi
+  SSH_OPTS+=(-o "UserKnownHostsFile=$VPS_SSH_KNOWN_HOSTS_FILE" -o GlobalKnownHostsFile=/dev/null)
+  SCP_OPTS+=(-o "UserKnownHostsFile=$VPS_SSH_KNOWN_HOSTS_FILE" -o GlobalKnownHostsFile=/dev/null)
+fi
 if [[ -n "$VPS_SSH_KEY" ]]; then
   SSH_OPTS+=(-i "$VPS_SSH_KEY" -o IdentitiesOnly=yes)
   SCP_OPTS+=(-i "$VPS_SSH_KEY" -o IdentitiesOnly=yes)
@@ -161,6 +169,7 @@ ENV_UPLOAD_NAME_Q="$(printf '%q' "$ENV_UPLOAD_NAME")"
 ssh "${SSH_OPTS[@]}" "$SSH_TARGET" \
   "REMOTE_DIR=${REMOTE_DIR_Q} UPLOAD_NAME=${UPLOAD_NAME_Q} COMPOSE_UPLOAD_NAME=${COMPOSE_UPLOAD_NAME_Q} ENV_UPLOAD_NAME=${ENV_UPLOAD_NAME_Q} bash -s" <<'REMOTE_SCRIPT'
 set -Eeuo pipefail
+umask 077
 
 COMPOSE_FILE="${REMOTE_DIR}/docker-compose.litellm-prod.yml"
 ENV_FILE="${REMOTE_DIR}/.env.litellm.prod"
@@ -209,7 +218,6 @@ finish() {
     fi
     if [[ "$HAD_CONFIG" == true && "$HAD_COMPOSE" == true && "$HAD_ENV" == true ]]; then
       compose up -d --no-deps --force-recreate litellm || true
-      compose logs --tail 80 litellm || true
     else
       # A first-deploy failure has nothing safe to roll back to. Remove only
       # the failed proxy container; never stop the shared PostgreSQL container.
@@ -253,6 +261,14 @@ if sudo test -f "$ENV_FILE"; then
   sudo cp -p "$ENV_FILE" "$ENV_BACKUP"
 fi
 
+# Never replace an existing live proxy without a complete rollback bundle.
+# This guards the one-time move away from the LearnService source directory.
+if sudo docker inspect learn_litellm_prod >/dev/null 2>&1 &&
+   [[ "$HAD_CONFIG" != true || "$HAD_COMPOSE" != true || "$HAD_ENV" != true ]]; then
+  echo "[error] existing LiteLLM requires a complete rollback bundle in the independent directory" >&2
+  exit 1
+fi
+
 ROLLBACK_NEEDED=true
 sudo install -m 0644 "$UPLOAD_FILE" "$CONFIG_STAGE"
 sudo mv -f "$CONFIG_STAGE" "$CONFIG_FILE"
@@ -262,8 +278,8 @@ sudo install -m 0600 "$ENV_UPLOAD_FILE" "$ENV_STAGE"
 sudo mv -f "$ENV_STAGE" "$ENV_FILE"
 
 echo "[remote] validating Compose and starting only LiteLLM..."
-compose config >/dev/null
-compose up -d --force-recreate litellm
+compose config --quiet >/dev/null 2>&1 || { echo "[error] production Compose validation failed" >&2; exit 1; }
+compose up -d --no-deps --force-recreate litellm
 
 CONTAINER_ID="$(compose ps --quiet litellm | head -n 1)"
 if [[ -z "$CONTAINER_ID" ]]; then
@@ -286,7 +302,6 @@ for attempt in $(seq 1 40); do
 done
 
 if [[ "$HEALTHY" != true ]]; then
-  sudo docker logs --tail 100 "$CONTAINER_ID" 2>&1 || true
   echo "[error] LiteLLM did not become healthy; rolling back" >&2
   exit 1
 fi

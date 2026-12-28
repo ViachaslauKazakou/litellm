@@ -32,7 +32,7 @@ services:
         max-file: "1"
 
   litellm:
-    image: ghcr.io/berriai/litellm-database:v1.92.0
+    image: ghcr.io/berriai/litellm-database:v1.108.33
     container_name: learn_litellm_prod
     depends_on:
       litellm-db-init:
@@ -47,7 +47,7 @@ services:
     networks:
       - prod_network
     volumes:
-      - /opt/learn-service/litellm-config-prod.yaml:/app/config.yaml:ro
+      - ./litellm-config-prod.yaml:/app/config.yaml:ro
     expose:
       - "4000"
     healthcheck:
