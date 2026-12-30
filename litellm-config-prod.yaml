@@ -98,6 +98,21 @@ model_list:
     model_info:
       mode: audio_transcription
 
+  # Ordinary read-aloud sessions through /v1/realtime (LearnService #604).
+  # Keep tts-1 temporarily for legacy clients until migration is verified.
+  - model_name: gpt-realtime-2.1-mini
+    litellm_params:
+      model: openai/gpt-realtime-2.1-mini
+      api_key: os.environ/OPENAI_API_KEY
+      input_cost_per_token: 6.0e-07
+      output_cost_per_token: 2.4e-06
+      input_cost_per_audio_token: 1.0e-05
+      output_cost_per_audio_token: 2.0e-05
+      cache_read_input_token_cost: 6.0e-08
+      cache_read_input_audio_token_cost: 3.0e-07
+    model_info:
+      mode: realtime
+
   - model_name: tts-1
     litellm_params:
       model: openai/tts-1
