@@ -87,3 +87,16 @@ make litellm-dev-down
 
 Остановка LiteLLM не останавливает PostgreSQL и не удаляет базу `litellm`.
 Для удаления созданной БД это нужно сделать отдельно в PostgreSQL.
+
+
+## Realtime TTS (LearnService #604)
+
+Alias `gpt-realtime-2.1-mini` routes to OpenAI using `/v1/realtime`,
+not the deprecated `/v1/audio/speech`. Text $0.60/$2.40 per million
+input/output tokens; audio $10/$20 per million, as documented on
+[OpenAI model page](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini)
+on 30 December 2026. Preserve the existing GPT-Live alias.
+Before LearnService deployment, explicitly allow the Realtime alias on
+eligible restricted virtual keys. Do not silently widen model allowlists.
+The previous tts-1 alias is temporarily retained for unchanged clients
+until they migrate; OpenAI retirement is 6 January 2027.

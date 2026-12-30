@@ -21,4 +21,5 @@ jobs:
           bash scripts/test_litellm_vps.sh
           bash scripts/test_litellm_dev.sh
           ruby scripts/test_litellm_ollama_config.rb
+          ruby scripts/test_realtime_tts_config.rb
           git diff --check
