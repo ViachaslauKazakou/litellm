@@ -124,6 +124,12 @@ Workflow не передаёт LearnService `.env.prod` и не перезапи
 через GitHub Secret `LITELLM_CONFIG`. Не записывайте provider keys в
 `litellm-config-prod.yaml`, Git или workflow YAML.
 
+Google SSO для Admin UI включается отдельно: `ENABLE_GOOGLE_SSO: true` в
+`LITELLM_CONFIG`, существующие `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`PROXY_ADMIN_ID`, и при необходимости действующая `LITELLM_LICENSE`.
+По умолчанию OAuth отключён; UI ограничен `admin_only`. Подробнее — в
+[инструкции деплоя](vps_conf/DEPLOY.md).
+
 Локальная конфигурация и инструкции по разработке описаны также в
 [`LITELLM_LOCAL_DEV.md`](LITELLM_LOCAL_DEV.md). Детали VPS-скрипта и его
 поведения — в [`vps_conf/DEPLOY.md`](vps_conf/DEPLOY.md).

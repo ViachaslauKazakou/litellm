@@ -114,6 +114,7 @@ model_list:
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  ui_access_mode: "admin_only"
 
 litellm_settings:
   drop_params: true
