@@ -93,6 +93,69 @@ if ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" \
 fi
 printf 'PASS: ambiguous YAML secrets are rejected instead of modified.\n'
 
+# Existing legacy OAuth secrets must not enable SSO unless explicitly opted in.
+cp "$TMP_DIR/litellm-config.yml" "$TMP_DIR/sso-legacy.yml"
+cat >> "$TMP_DIR/sso-legacy.yml" <<'CONFIG'
+GOOGLE_CLIENT_ID: google-client-fixture
+GOOGLE_CLIENT_SECRET: google-secret-fixture
+PROXY_ADMIN_ID: "123456789"
+CONFIG
+ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" --input "$TMP_DIR/sso-legacy.yml" --output "$TMP_DIR/sso-off.env" >/dev/null
+if grep -Eq '^(GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|PROXY_ADMIN_ID|ENABLE_GOOGLE_SSO)=' "$TMP_DIR/sso-off.env"; then
+  printf 'FAIL: SSO enabled without explicit opt-in.\n' >&2
+  exit 1
+fi
+cp "$TMP_DIR/sso-legacy.yml" "$TMP_DIR/sso-enabled.yml"
+printf 'ENABLE_GOOGLE_SSO: true\n' >> "$TMP_DIR/sso-enabled.yml"
+ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" --input "$TMP_DIR/sso-enabled.yml" --output "$TMP_DIR/sso-on.env" --github-output "$TMP_DIR/sso-outputs" >/dev/null
+for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET PROXY_ADMIN_ID; do
+  grep -q "^${key}=" "$TMP_DIR/sso-on.env"
+done
+! grep -Eq 'google-secret-fixture|ENABLE_GOOGLE_SSO' "$TMP_DIR/sso-outputs"
+ruby -ryaml -e 'abort "admin-only UI not configured" unless YAML.safe_load(File.read(ARGV[0]), aliases: false).fetch("general_settings").fetch("ui_access_mode") == "admin_only"' "$ROOT_DIR/litellm-config-prod.yaml"
+for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET PROXY_ADMIN_ID; do
+  grep -v "^${key}:" "$TMP_DIR/sso-enabled.yml" > "$TMP_DIR/sso-incomplete.yml"
+  if ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" --input "$TMP_DIR/sso-incomplete.yml" --output "$TMP_DIR/sso-incomplete.env" >/dev/null 2>&1; then
+    printf 'FAIL: incomplete SSO configuration accepted.\n' >&2
+    exit 1
+  fi
+  [[ ! -e "$TMP_DIR/sso-incomplete.env" ]]
+done
+cp "$TMP_DIR/sso-enabled.yml" "$TMP_DIR/sso-licensed.yml"
+printf 'LITELLM_LICENSE: license-fixture\n' >> "$TMP_DIR/sso-licensed.yml"
+ruby "$ROOT_DIR/scripts/generate_litellm_env.rb" --input "$TMP_DIR/sso-licensed.yml" --output "$TMP_DIR/sso-licensed.env" >/dev/null
+grep -Fq "LITELLM_LICENSE='license-fixture'" "$TMP_DIR/sso-licensed.env"
+printf 'PASS: Google SSO opt-in, complete identity configuration, license forwarding, admin-only UI.\n'
+
+# Exercise the exact server preflight block with a fake count, without a VPS.
+awk '/^# LiteLLM v1[.]108[.]33 counts/{active=1} /^if sudo test -f "[$]CONFIG_FILE"; then/{active=0} active {print}' \
+  "$ROOT_DIR/scripts/deploy_litellm.sh" > "$TMP_DIR/sso-preflight.sh"
+[[ -s "$TMP_DIR/sso-preflight.sh" ]]
+check_sso_preflight() (
+  export ENV_UPLOAD_FILE="$1" MOCK_BILLABLE_USERS="$2"
+  sudo() {
+    if [[ "$1" == grep ]]; then
+      command "$@"
+    else
+      cat >/dev/null
+      printf '%s\n' "$MOCK_BILLABLE_USERS"
+    fi
+  }
+  source "$TMP_DIR/sso-preflight.sh"
+)
+if check_sso_preflight "$TMP_DIR/sso-on.env" 13 >/dev/null 2>&1; then
+  printf 'FAIL: unlicensed SSO accepted above 5 users.\n' >&2
+  exit 1
+fi
+check_sso_preflight "$TMP_DIR/sso-on.env" 5
+check_sso_preflight "$TMP_DIR/sso-off.env" 13
+check_sso_preflight "$TMP_DIR/sso-licensed.env" 13
+if check_sso_preflight "$TMP_DIR/sso-on.env" invalid >/dev/null 2>&1; then
+  printf 'FAIL: SSO accepted when user count could not be verified.\n' >&2
+  exit 1
+fi
+printf 'PASS: SSO deployment preflight rejects unlicensed seats or invalid count before replacement.\n'
+
 # Active model refs must be available to the allowlisted runtime env, not just
 # present somewhere in the full app configuration. Future Gemini is optional.
 cat > "$TMP_DIR/model-env-ref.yaml" <<'CONFIG'

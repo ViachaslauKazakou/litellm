@@ -1,0 +1,24 @@
+name: Validate LiteLLM
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Configuration and deployment tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run mock deployment and local configuration tests
+        run: |
+          bash scripts/test_litellm_deploy.sh
+          bash scripts/test_litellm_vps.sh
+          bash scripts/test_litellm_dev.sh
+          ruby scripts/test_litellm_ollama_config.rb
+          git diff --check

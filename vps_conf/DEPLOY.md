@@ -77,13 +77,39 @@ repository secret** и добавьте:
 GitHub Secret `LITELLM_CONFIG`; не кладите YAML в обычные Actions variables.
 Workflow строит временный env-файл только с необходимыми LiteLLM/provider/Postgres
 ключами, загружает его как `/opt/litellm/.env.litellm.prod` с правами `0600`
-и удаляет локальную временную копию после job. Остальные app/SMTP/Google значения не кладите в этот секрет; генератор также не передаёт их контейнеру. `VPS_SSH_PRIVATE_KEY` добавляется отдельным
+и удаляет локальную временную копию после job. Остальные app/SMTP значения не кладите в этот секрет; генератор также не передаёт их контейнеру. Google OAuth credentials передаются только при явном включении SSO (см. ниже). `VPS_SSH_PRIVATE_KEY` добавляется отдельным
 GitHub Secret; `VPS_HOST` и `SSH_USER` из дополнительных secrets не требуются.
 
 Для Telegram-уведомлений (необязательно) добавьте `TELEGRAM_BOT_TOKEN` и
 `TELEGRAM_CHAT_ID`; `TELEGRAM_THREAD_ID` — необязательный ID темы форума.
 Если Telegram secrets не заданы, деплой продолжит работать, а шаг уведомления
 будет пропущен.
+
+### Google SSO для администратора (опционально)
+
+В production-конфиге задано `general_settings.ui_access_mode: "admin_only"`.
+В `LITELLM_CONFIG` добавьте (не публикуйте значения в Git):
+
+```yaml
+ENABLE_GOOGLE_SSO: true
+GOOGLE_CLIENT_ID: "существующий OAuth client ID"
+GOOGLE_CLIENT_SECRET: "существующий OAuth client secret"
+PROXY_ADMIN_ID: "существующий Google subject ID администратора"
+# LITELLM_LICENSE: "действующая Enterprise-лицензия при необходимости"
+```
+
+В Google Cloud Console для OAuth client должен быть зарегистрирован точный
+redirect URI `https://learnservice.online/litellm/sso/callback`.
+Не включайте SSO, пока не выполнено актуальное лицензионное условие LiteLLM.
+В v1.108.33 бесплатный предел — пять учитываемых записей пользователей БД,
+а не пять имеющих право входа в UI; `admin_only` не меняет этот подсчёт.
+При отсутствии Enterprise-лицензии и превышении лимита деплой отклоняется до
+установки файлов. Не меняйте роли, ключи или данные ради обхода лимита.
+`ENABLE_GOOGLE_SSO: false` (или отсутствие флага) сохраняет прежний password-login;
+OAuth credentials даже при наличии в YAML не попадают в runtime env. Не отключайте
+резервный пароль до успешной проверки альтернативного входа. При включённом SSO
+деплой дополнительно проверяет `/sso/readiness`; полный OAuth-вход проверяет
+администратор через браузер. [SSO LiteLLM](https://docs.litellm.ai/docs/proxy/admin_ui_sso).
 
 ### 3. Запустить workflow
 

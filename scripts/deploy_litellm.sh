@@ -248,6 +248,25 @@ if [[ ! -s "$ENV_UPLOAD_FILE" ]]; then
   exit 1
 fi
 
+# LiteLLM v1.108.33 counts all non-SCIM-deactivated users, even API-only
+# users who cannot sign in to the Admin UI. Reject unlicensed SSO before
+# replacing anything on a live VPS; no user records are modified.
+if sudo grep -q '^GOOGLE_CLIENT_ID=' "$ENV_UPLOAD_FILE" && ! sudo grep -q '^LITELLM_LICENSE=' "$ENV_UPLOAD_FILE"; then
+  BILLABLE_USERS="$(sudo docker exec -i learn_postgres_prod sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d litellm -At' <<'SQL'
+SELECT count(*) FROM "LiteLLM_UserTable"
+WHERE metadata::jsonb->'scim_active' IS DISTINCT FROM 'false'::jsonb;
+SQL
+)"
+  if [[ ! "$BILLABLE_USERS" =~ ^[0-9]+$ ]]; then
+    echo "[error] unable to verify SSO user limit; no deployment performed" >&2
+    exit 1
+  fi
+  if (( BILLABLE_USERS > 5 )); then
+    echo "[error] Google SSO requires an Enterprise license for this user count; no deployment performed" >&2
+    exit 1
+  fi
+fi
+
 if sudo test -f "$CONFIG_FILE"; then
   HAD_CONFIG=true
   sudo cp -p "$CONFIG_FILE" "$CONFIG_BACKUP"
@@ -304,6 +323,23 @@ done
 if [[ "$HEALTHY" != true ]]; then
   echo "[error] LiteLLM did not become healthy; rolling back" >&2
   exit 1
+fi
+
+# The generic health endpoint is healthy even with no SSO provider. Verify
+# that enabled Google credentials actually reached the running application.
+if sudo grep -q '^GOOGLE_CLIENT_ID=' "$ENV_FILE"; then
+  if ! sudo docker exec "$CONTAINER_ID" python -c '
+import json, os, urllib.request
+request = urllib.request.Request("http://127.0.0.1:4000/sso/readiness", headers={"Authorization": "Bearer " + os.environ["LITELLM_MASTER_KEY"]})
+with urllib.request.urlopen(request, timeout=10) as response:
+    result = json.load(response)
+if not (result.get("status") == "healthy" and result.get("sso_configured") is True and result.get("provider") == "google"):
+    raise SystemExit(1)
+' >/dev/null 2>&1; then
+    echo "[error] Google SSO readiness failed; rolling back" >&2
+    exit 1
+  fi
+  echo "[remote] Google SSO readiness verified (full sign-in requires browser test)"
 fi
 
 ROLLBACK_NEEDED=false

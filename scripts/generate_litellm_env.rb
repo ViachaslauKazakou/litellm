@@ -30,7 +30,10 @@ RUNTIME_KEYS = %w[
   UI_USERNAME
   UI_PASSWORD
   STORE_MODEL_IN_DB
+  LITELLM_LICENSE
 ].freeze
+
+GOOGLE_SSO_KEYS = %w[GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET PROXY_ADMIN_ID].freeze
 
 options = { ssh_user: "root", model_config: File.expand_path("../litellm-config-prod.yaml", __dir__) }
 OptionParser.new do |parser|
@@ -64,8 +67,19 @@ begin
   raise "SSH_USER must be a string" unless config.fetch("SSH_USER", "root").is_a?(String)
   raise "SSH_USER is invalid" unless ssh_user.match?(/\A[A-Za-z_][A-Za-z0-9_.-]*\$?\z/)
 
+  # Existing secret files may still contain Google credentials from the legacy
+  # deployment. Do not silently reactivate SSO when upgrading this generator.
+  enable_google_sso = config.fetch("ENABLE_GOOGLE_SSO", false)
+  raise "ENABLE_GOOGLE_SSO must be a YAML boolean" unless enable_google_sso == true || enable_google_sso == false
+  runtime_keys = RUNTIME_KEYS.dup
+  if enable_google_sso
+    missing_sso_keys = GOOGLE_SSO_KEYS.select { |key| !config[key].is_a?(String) || config[key].strip.empty? }
+    raise "missing required keys: #{missing_sso_keys.join(', ')}" unless missing_sso_keys.empty?
+    runtime_keys.concat(GOOGLE_SSO_KEYS)
+  end
+
   env = {}
-  RUNTIME_KEYS.each do |key|
+  runtime_keys.each do |key|
     next unless config.key?(key) && !config[key].nil?
 
     value = config[key]
