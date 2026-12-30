@@ -22,7 +22,7 @@ DASHSCOPE_API_KEY: "replace-with-existing-dashscope-key"
 
 # Google Admin UI SSO is deliberately opt-in. Existing OAuth values are not
 # forwarded until this boolean is true. Keep fallback admin login available.
-ENABLE_GOOGLE_SSO: false
+ENABLE_GOOGLE_SSO: true
 # GOOGLE_CLIENT_ID: "replace-with-existing-google-oauth-client-id"
 # GOOGLE_CLIENT_SECRET: "replace-with-existing-google-oauth-client-secret"
 # PROXY_ADMIN_ID: "replace-with-existing-google-subject-id"
